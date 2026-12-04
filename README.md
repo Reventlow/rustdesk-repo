@@ -76,11 +76,12 @@ nothing in it is secret beyond the (public) server key.
 
 To refresh after a RustDesk version bump, run the helper — it logs in, builds
 all six console clients, downloads them into `normal/`/`admin/` and drops the
-old version. It pauses once for the email MFA code; nothing else is manual:
+old version. It reads the console password from `pass` and pauses once for
+the authenticator-app (TOTP) code; nothing else is manual:
 
 ```
-RUSTDESK_PASSWORD=... ./scripts/rebuild-branded.sh
-# paste the MFA code when prompted, then review + push as it instructs
+./scripts/rebuild-branded.sh
+# enter the TOTP code from your authenticator app when prompted, then review + push as it instructs
 ```
 
 (RustDesk's build server is ephemeral, so the artifacts must be rebuilt each

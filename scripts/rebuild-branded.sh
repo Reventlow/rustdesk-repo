@@ -3,8 +3,8 @@
 # them into normal/ and admin/ ready to commit. Run when the version-check
 # notifier says the client is newer than what the branded packages ship.
 #
-# The console requires email MFA, so this is not fully unattended: it pauses
-# once for the code. Everything else — login, triggering the 6 builds, polling,
+# The console requires a second factor (the admin account uses an authenticator
+# app / TOTP), so this is not fully unattended: it pauses once for the code. Everything else — login, triggering the 6 builds, polling,
 # downloading, replacing the old files — is automatic.
 #
 # Requires: curl, jq, uuidgen.
@@ -33,9 +33,7 @@ declare -A DEST=(
 )
 
 # Password: env var wins, else the `pass` mirror of Vaultwarden (first line of
-# the entry), else an interactive prompt. Note the console answers a WRONG
-# password with the same "email_check" response as a right one but sends no
-# mail, so a typo shows up as an MFA code that never arrives.
+# the entry), else an interactive prompt.
 if [ -z "${RUSTDESK_PASSWORD:-}" ] && command -v pass >/dev/null; then
   RUSTDESK_PASSWORD="$(pass show "$PASS_ENTRY" 2>/dev/null | head -n1 || true)"
   [ -n "$RUSTDESK_PASSWORD" ] && echo "==> Password read from pass ($PASS_ENTRY)"
@@ -59,8 +57,18 @@ echo "==> Logging in to $URL as $USER"
 resp="$(login ',"type":"account"')"
 TOKEN="$(jq -r '.access_token // empty' <<<"$resp")"
 if [ "$(jq -r '.type // empty' <<<"$resp")" = "email_check" ]; then
-  read -rp "MFA code emailed to the $USER account: " CODE
-  resp="$(login ",\"type\":\"email_code\",\"verificationCode\":\"$CODE\"")"
+  # Second factor. The response says which kind via tfa_type:
+  #   "tfa_check"   -> authenticator-app (TOTP) code, sent as tfaCode
+  #   "email_check" -> code mailed to the account, sent as verificationCode
+  # Both go back with type "email_code" (same as the RustDesk client does).
+  # The admin account has no email address and uses TOTP, so expect the first.
+  if [ "$(jq -r '.tfa_type // empty' <<<"$resp")" = "tfa_check" ]; then
+    read -rp "Authenticator (TOTP) code for $USER@${URL#https://}: " CODE
+    resp="$(login ",\"type\":\"email_code\",\"tfaCode\":\"$CODE\"")"
+  else
+    read -rp "Code emailed to the $USER account: " CODE
+    resp="$(login ",\"type\":\"email_code\",\"verificationCode\":\"$CODE\"")"
+  fi
   TOKEN="$(jq -r '.access_token // empty' <<<"$resp")"
 fi
 [ -n "$TOKEN" ] || { echo "Login failed: $resp" >&2; exit 1; }
