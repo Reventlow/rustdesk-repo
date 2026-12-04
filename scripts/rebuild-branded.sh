@@ -11,11 +11,14 @@
 # Credentials come from the environment (NEVER hard-code — this repo is public):
 #   RUSTDESK_URL       console base URL   (default https://help.blacklog.net)
 #   RUSTDESK_USERNAME  console admin user (default admin)
-#   RUSTDESK_PASSWORD  console password   (prompted if unset)
+#   RUSTDESK_PASSWORD  console password   (else read from pass, else prompted)
+#   RUSTDESK_PASS_ENTRY pass entry to read it from
+#                      (default vault/Homelab/help.blacklog.net)
 set -euo pipefail
 
 URL="${RUSTDESK_URL:-https://help.blacklog.net}"
 USER="${RUSTDESK_USERNAME:-admin}"
+PASS_ENTRY="${RUSTDESK_PASS_ENTRY:-vault/Homelab/help.blacklog.net}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 # Console client name -> "<repo dir> <file extension>". The extension follows
@@ -29,6 +32,14 @@ declare -A DEST=(
   ["Fedora admin"]="admin rpm"
 )
 
+# Password: env var wins, else the `pass` mirror of Vaultwarden (first line of
+# the entry), else an interactive prompt. Note the console answers a WRONG
+# password with the same "email_check" response as a right one but sends no
+# mail, so a typo shows up as an MFA code that never arrives.
+if [ -z "${RUSTDESK_PASSWORD:-}" ] && command -v pass >/dev/null; then
+  RUSTDESK_PASSWORD="$(pass show "$PASS_ENTRY" 2>/dev/null | head -n1 || true)"
+  [ -n "$RUSTDESK_PASSWORD" ] && echo "==> Password read from pass ($PASS_ENTRY)"
+fi
 if [ -z "${RUSTDESK_PASSWORD:-}" ]; then
   read -rsp "RustDesk console password for $USER: " RUSTDESK_PASSWORD; echo
 fi
@@ -37,9 +48,11 @@ UUID="$(uuidgen | tr -d '\n' | base64)"
 DEVINFO='{"os":"linux","type":"webadmin","name":"rebuild-branded"}'
 
 login() {  # $1 extra JSON fields (e.g. verificationCode); echoes the response
-  curl -fsS -X POST "$URL/api/login" -H 'Content-Type: application/json' -d "{
-    \"username\":\"$USER\",\"password\":\"$RUSTDESK_PASSWORD\",\"id\":\"\",
-    \"uuid\":\"$UUID\",\"autoLogin\":true,\"deviceInfo\":$DEVINFO$1}"
+  # Body built with jq so quotes/backslashes in the password stay valid JSON.
+  jq -n --arg u "$USER" --arg p "$RUSTDESK_PASSWORD" --arg id "$UUID" \
+        --argjson dev "$DEVINFO" --argjson extra "{${1#,}}" \
+     '{username:$u,password:$p,id:"",uuid:$id,autoLogin:true,deviceInfo:$dev} + $extra' |
+  curl -fsS -X POST "$URL/api/login" -H 'Content-Type: application/json' -d @-
 }
 
 echo "==> Logging in to $URL as $USER"
